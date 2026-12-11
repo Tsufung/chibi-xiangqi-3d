@@ -13,6 +13,12 @@ import {
   RankedStageConfig,
   ScoreBreakdown,
 } from './data/ranking';
+import {
+  getXiangqiSkinInfo,
+  XIANGQI_COIN_REWARDS,
+  XIANGQI_SKIN_CATALOG,
+  XiangqiSkinId,
+} from './data/skins';
 import { BoardCoord, XiangqiEngine, XiangqiMove, XiangqiMoveResult } from './engine/xiangqiEngine';
 import { SoundEngine } from './audio/soundEngine';
 import { CameraPreset, XiangqiSceneController } from './scene/sceneController';
@@ -34,10 +40,14 @@ class ChibiXiangqiApp {
   private sdk = new XiangqiYTSDK();
   private sceneCtrl: XiangqiSceneController;
 
-  private save: XiangqiSaveData = { ...DEFAULT_XIANGQI_SAVE };
+  private save: XiangqiSaveData = {
+    ...DEFAULT_XIANGQI_SAVE,
+    unlockedSkins: ['classic'],
+    skinAdProgress: {},
+  };
   private screen: AppScreen = 'lobby';
   private gameMode: GameMode = 'ranked';
-  private skinMode: PieceSkinMode = 'chibi';
+  private skinMode: PieceSkinMode = 'classic';
   private redDynasty: DynastyKey = 'daiviet';
   private blackDynasty: DynastyKey = 'so';
   private manualAiDepth = 2;
@@ -63,14 +73,13 @@ class ChibiXiangqiApp {
   private gameHud!: HTMLElement;
   private pauseModal!: HTMLElement;
   private resultModal!: HTMLElement;
+  private skinModal!: HTMLElement;
   private tooltip!: HTMLElement;
 
   private rankedBanner!: HTMLElement;
   private diffSection!: HTMLElement;
-  private blackPickerWrap!: HTMLElement;
-  private vsBadge!: HTMLElement;
-  private selRed!: HTMLSelectElement;
-  private selBlack!: HTMLSelectElement;
+  private skinBarName!: HTMLElement;
+  private skinBarCoins!: HTMLElement;
   private btnStartMatch!: HTMLButtonElement;
   private btnLobbySound!: HTMLButtonElement;
 
@@ -84,7 +93,6 @@ class ChibiXiangqiApp {
   private logCount!: HTMLElement;
   private historyDrawer!: HTMLElement;
   private btnHudSound!: HTMLButtonElement;
-  private btnHudSkin!: HTMLButtonElement;
   private btnUndo!: HTMLButtonElement;
   private btnHint!: HTMLButtonElement;
   private btnCamCycle!: HTMLButtonElement;
@@ -125,18 +133,40 @@ class ChibiXiangqiApp {
 
   private async initSaveAndLobby(): Promise<void> {
     this.save = await this.sdk.loadSave();
-    this.redDynasty = this.save.playerDynasty;
-    this.skinMode = this.save.skinMode;
-    this.selRed.value = this.redDynasty;
-    this.syncSkinCards();
+    if (!this.save.unlockedSkins.includes('classic')) this.save.unlockedSkins.push('classic');
+    this.autoUnlockSkinsByLevel();
+    if (!this.save.unlockedSkins.includes(this.save.activeSkin)) this.save.activeSkin = 'classic';
     this.enterLobby();
   }
 
-  private dynastyOptionsHTML(selected: DynastyKey): string {
-    return DYNASTY_LIST.map(
-      (d) =>
-        `<option value="${d.key}" ${d.key === selected ? 'selected' : ''}>${d.flag} ${d.shortName}</option>`
-    ).join('');
+  private autoUnlockSkinsByLevel(): string[] {
+    const unlockedNow: string[] = [];
+    for (const s of XIANGQI_SKIN_CATALOG) {
+      if (!this.save.unlockedSkins.includes(s.id) && this.save.rankLevel >= s.unlockLevel) {
+        this.save.unlockedSkins.push(s.id);
+        unlockedNow.push(`${s.icon} ${s.name}`);
+      }
+    }
+    return unlockedNow;
+  }
+
+  private computeSides(): void {
+    const active = this.save.activeSkin;
+    if (active === 'classic') {
+      this.skinMode = 'classic';
+      this.redDynasty = 'daiviet';
+      this.blackDynasty = 'so';
+      return;
+    }
+    this.skinMode = 'chibi';
+    this.redDynasty = active;
+    const stage = this.gameMode === 'ranked' ? getRankedStageConfig(this.save.rankLevel, active) : null;
+    if (stage && stage.opponentDynasty !== active) {
+      this.blackDynasty = stage.opponentDynasty;
+    } else {
+      const alt = DYNASTY_LIST.find((d) => d.key !== active);
+      this.blackDynasty = alt ? alt.key : 'so';
+    }
   }
 
   private mountUI(): void {
@@ -145,27 +175,22 @@ class ChibiXiangqiApp {
       <!-- ==================== SCREEN 1: LOBBY ==================== -->
       <section id="lobby-screen">
         <div class="lobby-header">
-          <div class="lobby-badge">CỜ TƯỚNG 3D • CHIBI & CỔ ĐIỂN</div>
+          <div class="lobby-badge">YOUTUBE PLAYABLES • CỜ TƯỚNG 3D</div>
           <h1 class="lobby-title">🐉 CỜ TƯỚNG CHIBI 3D</h1>
-          <div class="lobby-subtitle">Kỳ Vương Tranh Bá • Tùy Chỉnh Quân Chibi 3D & Quân Gỗ Cổ Điển</div>
+          <div class="lobby-subtitle">Kỳ Vương Tranh Bá • Lên Rank Mở Khóa Skin Chibi</div>
         </div>
 
         <div class="lobby-card">
-          <div class="section-label">1. Chọn Skin Quân Cờ</div>
-          <div id="skin-selector" class="skin-grid">
-            <button class="mode-card active" data-skin="chibi">
-              <span class="mode-icon">🎭</span>
-              <span class="mode-name">Skin Chibi 3D</span>
-              <span class="mode-desc">Tướng, Voi, Pháo, Chiến Xa</span>
-            </button>
-            <button class="mode-card" data-skin="classic">
-              <span class="mode-icon">🪙</span>
-              <span class="mode-name">Quân Cờ Cổ Điển</span>
-              <span class="mode-desc">Quân gỗ khắc chữ truyền thống</span>
-            </button>
+          <div class="skin-bar">
+            <div class="skin-bar-info">
+              <div class="skin-bar-label">Skin đang dùng</div>
+              <div id="skin-bar-name" class="skin-bar-name">🪙 Quân Gỗ Cổ Điển</div>
+            </div>
+            <div id="skin-bar-coins" class="skin-bar-coins">🪙 0 Xu</div>
+            <button id="btn-open-skins" class="util-btn skin-open-btn">🎭 Kho Skin</button>
           </div>
 
-          <div class="section-label">2. Chọn Chế Độ Chơi</div>
+          <div class="section-label">Chọn Chế Độ Chơi</div>
           <div class="mode-grid">
             <button class="mode-card active" data-mode="ranked">
               <span class="mode-icon">🏆</span>
@@ -201,33 +226,18 @@ class ChibiXiangqiApp {
             </div>
           </div>
 
-          <div class="section-label">Chọn Đạo Quân Xuất Trận</div>
-          <div class="versus-row">
-            <div class="side-box">
-              <label for="sel-red">🔴 Phe Đỏ (Đi Trước)</label>
-              <select id="sel-red" class="hud-select">${this.dynastyOptionsHTML(this.redDynasty)}</select>
-            </div>
-            <div id="vs-badge" class="vs-badge hidden">VS</div>
-            <div id="black-picker-wrap" class="side-box hidden">
-              <label for="sel-black">🔵 Phe Đen</label>
-              <select id="sel-black" class="hud-select">${this.dynastyOptionsHTML(this.blackDynasty)}</select>
-            </div>
-          </div>
-
           <button id="btn-start-match" class="play-cta">⚔️ KHAI CUỘC ẢI 1</button>
 
           <div class="lobby-footer">
-            <button id="btn-random-dynasty" class="util-btn">🎲 Đổi Đạo Quân</button>
             <button id="btn-lobby-sound" class="util-btn">🔊 Âm: Bật</button>
           </div>
         </div>
       </section>
 
-      <!-- ==================== SCREEN 2: IN-GAME HUD ==================== -->
+      <!-- ==================== SCREEN 2: IN-GAME HUD (ZERO SKIN UI) ==================== -->
       <section id="game-hud" class="hidden">
         <div class="hud-top-left">
           <button id="btn-pause" class="icon-btn" title="Menu Tạm Dừng">⏸️</button>
-          <button id="btn-hud-skin" class="icon-btn" title="Đổi nhanh Skin Chibi 3D / Quân Cổ Điển">🎭 Chibi</button>
           <button id="btn-hud-sound" class="icon-btn" title="Bật/Tắt Âm Thanh">🔊</button>
         </div>
 
@@ -235,12 +245,12 @@ class ChibiXiangqiApp {
           <span id="hud-rank-tag" class="hud-rank-tag">🥉 Ải 1</span>
           <div id="chip-red" class="player-chip active">
             <span class="chip-dot"></span>
-            <span id="chip-red-label" class="chip-name">🇻🇳 Đại Việt</span>
+            <span id="chip-red-label" class="chip-name">🔴 Phe Đỏ</span>
           </div>
           <div id="status-pill" class="match-status-pill">Lượt Phe Đỏ</div>
           <div id="chip-black" class="player-chip">
             <span class="chip-dot black"></span>
-            <span id="chip-black-label" class="chip-name">🐯 Sở Quân</span>
+            <span id="chip-black-label" class="chip-name">🔵 Phe Đen</span>
           </div>
         </div>
 
@@ -268,18 +278,30 @@ class ChibiXiangqiApp {
         </div>
       </section>
 
-      <!-- ==================== PIECE TOOLTIP ==================== -->
       <div id="piece-tooltip">
         <div class="tt-name"></div>
         <div class="tt-role"></div>
         <div class="tt-dynasty"></div>
       </div>
 
+      <!-- ==================== SKIN VAULT MODAL (LOBBY ONLY) ==================== -->
+      <div id="skin-modal" class="modal-backdrop">
+        <div class="modal-card skin-modal-card">
+          <div class="modal-title">🎭 Kho Skin Cờ Tướng</div>
+          <div class="modal-desc">Mở khóa bằng cách <b>vượt Ải lên Rank</b>, <b>gom Xu</b> mỗi ván hoặc <b>xem quảng cáo</b>.</div>
+          <div id="skin-wallet" class="skin-wallet">🪙 0 Xu</div>
+          <div id="skin-list" class="skin-list"></div>
+          <div class="modal-stack">
+            <button id="btn-close-skins" class="hud-btn secondary">Đóng</button>
+          </div>
+        </div>
+      </div>
+
       <!-- ==================== PAUSE MODAL ==================== -->
       <div id="pause-modal" class="modal-backdrop">
         <div class="modal-card">
           <div class="modal-title">⏸️ Tạm Dừng Ván Cờ</div>
-          <div class="modal-desc">Bạn có thể đổi Skin ngay ở góc trái trên hoặc quay về sảnh chọn chế độ khác.</div>
+          <div class="modal-desc">Bạn muốn tiếp tục chiến đấu hay quay về sảnh chính?</div>
           <div class="modal-stack">
             <button id="btn-resume" class="hud-btn">▶️ Tiếp Tục Ván Cờ</button>
             <button id="btn-restart-match" class="hud-btn secondary">🔄 Đấu Lại Ván Này</button>
@@ -306,14 +328,13 @@ class ChibiXiangqiApp {
     this.gameHud = document.getElementById('game-hud')!;
     this.pauseModal = document.getElementById('pause-modal')!;
     this.resultModal = document.getElementById('result-modal')!;
+    this.skinModal = document.getElementById('skin-modal')!;
     this.tooltip = document.getElementById('piece-tooltip')!;
 
     this.rankedBanner = document.getElementById('ranked-banner')!;
     this.diffSection = document.getElementById('diff-section')!;
-    this.blackPickerWrap = document.getElementById('black-picker-wrap')!;
-    this.vsBadge = document.getElementById('vs-badge')!;
-    this.selRed = document.getElementById('sel-red') as HTMLSelectElement;
-    this.selBlack = document.getElementById('sel-black') as HTMLSelectElement;
+    this.skinBarName = document.getElementById('skin-bar-name')!;
+    this.skinBarCoins = document.getElementById('skin-bar-coins')!;
     this.btnStartMatch = document.getElementById('btn-start-match') as HTMLButtonElement;
     this.btnLobbySound = document.getElementById('btn-lobby-sound') as HTMLButtonElement;
 
@@ -327,7 +348,6 @@ class ChibiXiangqiApp {
     this.logCount = document.getElementById('log-count')!;
     this.historyDrawer = document.getElementById('history-drawer')!;
     this.btnHudSound = document.getElementById('btn-hud-sound') as HTMLButtonElement;
-    this.btnHudSkin = document.getElementById('btn-hud-skin') as HTMLButtonElement;
     this.btnUndo = document.getElementById('btn-undo') as HTMLButtonElement;
     this.btnHint = document.getElementById('btn-hint') as HTMLButtonElement;
     this.btnCamCycle = document.getElementById('btn-cam-cycle') as HTMLButtonElement;
@@ -342,34 +362,20 @@ class ChibiXiangqiApp {
     this.btnHudSound.textContent = this.sound.enabled ? '🔊' : '🔇';
   }
 
-  private syncSkinCards(): void {
-    this.lobbyScreen.querySelectorAll<HTMLButtonElement>('[data-skin]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.skin === this.skinMode);
-    });
-    this.btnHudSkin.textContent = this.skinMode === 'chibi' ? '🎭 Chibi' : '🪙 Cổ Điển';
-  }
-
-  private setSkinMode(nextSkin: PieceSkinMode): void {
-    this.skinMode = nextSkin;
-    this.save.skinMode = nextSkin;
-    void this.sdk.writeSave(this.save);
-    this.syncSkinCards();
-    this.sceneCtrl.syncBoard(this.engine, this.redDynasty, this.blackDynasty, this.skinMode);
-    this.updateCheckHalo();
-  }
-
   private updateLobbyUI(): void {
     const isRanked = this.gameMode === 'ranked';
     const isQuickAI = this.gameMode === 'ai';
 
     this.rankedBanner.classList.toggle('hidden', !isRanked);
     this.diffSection.classList.toggle('hidden', !isQuickAI);
-    this.blackPickerWrap.classList.toggle('hidden', isRanked);
-    this.vsBadge.classList.toggle('hidden', isRanked);
 
-    const stage = getRankedStageConfig(this.save.rankLevel, this.redDynasty);
+    const active = getXiangqiSkinInfo(this.save.activeSkin);
+    this.skinBarName.textContent = `${active.icon} ${active.name}`;
+    this.skinBarCoins.textContent = `🪙 ${this.save.coins.toLocaleString()} Xu`;
+
+    const avoidDyn: DynastyKey = this.save.activeSkin === 'classic' ? 'daiviet' : this.save.activeSkin;
+    const stage = getRankedStageConfig(this.save.rankLevel, avoidDyn);
     if (isRanked) {
-      this.blackDynasty = stage.opponentDynasty;
       const oppDyn = DYNASTIES[stage.opponentDynasty];
       document.getElementById('lobby-rank-pill')!.textContent =
         `${stage.tier.badge} Rank ${stage.tier.name} • Ải ${stage.level}`;
@@ -387,31 +393,105 @@ class ChibiXiangqiApp {
         ? `👹 KHIÊU CHIẾN BOSS ẢI ${stage.level}`
         : `⚔️ KHAI CUỘC ẢI ${stage.level}`;
     } else {
-      this.blackDynasty = this.selBlack.value as DynastyKey;
       this.btnStartMatch.textContent =
         this.gameMode === 'ai' ? '⚔️ KHAI CUỘC ĐẤU AI' : '👥 BẮT ĐẦU 2 NGƯỜI CHƠI';
     }
 
+    this.computeSides();
     this.sceneCtrl.syncBoard(this.engine, this.redDynasty, this.blackDynasty, this.skinMode);
   }
 
-  private bindEvents(): void {
-    // Skin selector in Lobby
-    this.lobbyScreen.querySelectorAll<HTMLButtonElement>('[data-skin]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+  private renderSkinModal(): void {
+    document.getElementById('skin-wallet')!.textContent = `🪙 ${this.save.coins.toLocaleString()} Xu`;
+    const list = document.getElementById('skin-list')!;
+    list.innerHTML = XIANGQI_SKIN_CATALOG.map((s) => {
+      const unlocked = this.save.unlockedSkins.includes(s.id);
+      const equipped = this.save.activeSkin === s.id;
+      let actions = '';
+      if (unlocked) {
+        actions = equipped
+          ? `<span class="skin-state ok">✅ Đang Dùng</span>`
+          : `<button class="skin-btn" data-equip="${s.id}">Trang Bị</button>`;
+      } else {
+        const cur = s.id === 'classic' ? 0 : this.save.skinAdProgress[s.id as DynastyKey] ?? 0;
+        const canBuy = this.save.coins >= s.coinCost;
+        actions = `
+          <span class="skin-state lock">🔒 Tự mở ở Ải ${s.unlockLevel}</span>
+          <button class="skin-btn coin ${canBuy ? '' : 'disabled'}" data-buy="${s.id}">🪙 ${s.coinCost} Xu</button>
+          <button class="skin-btn ad" data-ad="${s.id}">📺 AD (${cur}/${s.adCost})</button>`;
+      }
+      return `
+        <div class="skin-item ${equipped ? 'equipped' : ''} ${unlocked ? '' : 'locked'}">
+          <div class="skin-item-icon">${s.icon}</div>
+          <div class="skin-item-info">
+            <div class="skin-item-name">${s.name}</div>
+            <div class="skin-item-desc">${s.desc}</div>
+          </div>
+          <div class="skin-item-actions">${actions}</div>
+        </div>`;
+    }).join('');
+
+    list.querySelectorAll<HTMLButtonElement>('[data-equip]').forEach((b) =>
+      b.addEventListener('click', () => {
         this.sound.playSelect();
-        this.setSkinMode(btn.dataset.skin as PieceSkinMode);
-      });
-    });
+        this.save.activeSkin = b.dataset.equip as XiangqiSkinId;
+        this.save.skinMode = this.save.activeSkin === 'classic' ? 'classic' : 'chibi';
+        void this.sdk.writeSave(this.save);
+        this.renderSkinModal();
+        this.updateLobbyUI();
+      })
+    );
 
-    // Live Skin toggle button right inside active match!
-    this.btnHudSkin.addEventListener('click', () => {
-      if (this.isBusy) return;
-      this.sound.playSelect();
-      this.setSkinMode(this.skinMode === 'chibi' ? 'classic' : 'chibi');
-    });
+    list.querySelectorAll<HTMLButtonElement>('[data-buy]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const id = b.dataset.buy as XiangqiSkinId;
+        const info = getXiangqiSkinInfo(id);
+        if (this.save.coins < info.coinCost) {
+          this.statusFlash('Chưa đủ Xu! Hãy chơi thêm ván hoặc xem quảng cáo.');
+          return;
+        }
+        this.save.coins -= info.coinCost;
+        this.unlockSkin(id);
+      })
+    );
 
-    // Game mode selector
+    list.querySelectorAll<HTMLButtonElement>('[data-ad]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        const id = b.dataset.ad as DynastyKey;
+        const info = getXiangqiSkinInfo(id);
+        const ok = await this.sdk.showRewardedAd('unlock_skin', `🎭 Mở khóa skin ${info.name}`);
+        if (!ok) return;
+        const next = (this.save.skinAdProgress[id] ?? 0) + 1;
+        this.save.skinAdProgress[id] = next;
+        if (next >= info.adCost) this.unlockSkin(id);
+        else {
+          void this.sdk.writeSave(this.save);
+          this.renderSkinModal();
+        }
+      })
+    );
+  }
+
+  private unlockSkin(id: XiangqiSkinId): void {
+    if (!this.save.unlockedSkins.includes(id)) this.save.unlockedSkins.push(id);
+    this.save.activeSkin = id;
+    this.save.skinMode = id === 'classic' ? 'classic' : 'chibi';
+    this.sound.playCheck();
+    void this.sdk.writeSave(this.save);
+    this.renderSkinModal();
+    this.updateLobbyUI();
+  }
+
+  private statusFlash(msg: string): void {
+    document.getElementById('skin-wallet')!.textContent = msg;
+    setTimeout(() => {
+      if (this.skinModal.classList.contains('open')) {
+        document.getElementById('skin-wallet')!.textContent = `🪙 ${this.save.coins.toLocaleString()} Xu`;
+      }
+    }, 1600);
+  }
+
+  private bindEvents(): void {
     this.lobbyScreen.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.sound.playSelect();
@@ -422,7 +502,6 @@ class ChibiXiangqiApp {
       });
     });
 
-    // Manual AI depth pills
     this.lobbyScreen.querySelectorAll<HTMLButtonElement>('[data-depth]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.sound.playSelect();
@@ -432,30 +511,13 @@ class ChibiXiangqiApp {
       });
     });
 
-    this.selRed.addEventListener('change', () => {
-      this.redDynasty = this.selRed.value as DynastyKey;
-      this.save.playerDynasty = this.redDynasty;
-      void this.sdk.writeSave(this.save);
-      this.updateLobbyUI();
-    });
-
-    this.selBlack.addEventListener('change', () => {
-      this.blackDynasty = this.selBlack.value as DynastyKey;
-      this.updateLobbyUI();
-    });
-
-    document.getElementById('btn-random-dynasty')!.addEventListener('click', () => {
+    document.getElementById('btn-open-skins')!.addEventListener('click', () => {
       this.sound.playSelect();
-      const keys = DYNASTY_LIST.map((d) => d.key);
-      const rIdx = Math.floor(Math.random() * keys.length);
-      let bIdx = Math.floor(Math.random() * keys.length);
-      if (bIdx === rIdx) bIdx = (rIdx + 1) % keys.length;
-      this.redDynasty = keys[rIdx];
-      this.selRed.value = this.redDynasty;
-      this.selBlack.value = keys[bIdx];
-      this.save.playerDynasty = this.redDynasty;
-      void this.sdk.writeSave(this.save);
-      this.updateLobbyUI();
+      this.renderSkinModal();
+      this.skinModal.classList.add('open');
+    });
+    document.getElementById('btn-close-skins')!.addEventListener('click', () => {
+      this.skinModal.classList.remove('open');
     });
 
     this.btnStartMatch.addEventListener('click', () => {
@@ -539,6 +601,7 @@ class ChibiXiangqiApp {
     this.historyDrawer.classList.add('hidden');
     this.pauseModal.classList.remove('open');
     this.resultModal.classList.remove('open');
+    this.skinModal.classList.remove('open');
     this.tooltip.style.display = 'none';
     this.lobbyScreen.classList.remove('hidden');
   }
@@ -558,8 +621,8 @@ class ChibiXiangqiApp {
     this.btnCamCycle.textContent = CAMERA_CYCLE[0].label;
 
     if (this.gameMode === 'ranked') {
-      this.activeRankedStage = getRankedStageConfig(this.save.rankLevel, this.redDynasty);
-      this.blackDynasty = this.activeRankedStage.opponentDynasty;
+      const avoidDyn: DynastyKey = this.save.activeSkin === 'classic' ? 'daiviet' : this.save.activeSkin;
+      this.activeRankedStage = getRankedStageConfig(this.save.rankLevel, avoidDyn);
       this.freeUndosLeft = this.activeRankedStage.tier.freeUndos;
       this.freeHintsLeft = this.activeRankedStage.tier.freeHints;
       this.hudRankTag.classList.remove('hidden');
@@ -568,24 +631,30 @@ class ChibiXiangqiApp {
         : `${this.activeRankedStage.tier.badge} Ải ${this.activeRankedStage.level}`;
     } else {
       this.activeRankedStage = null;
-      this.blackDynasty = this.selBlack.value as DynastyKey;
       this.freeUndosLeft = 2;
       this.freeHintsLeft = 1;
       this.hudRankTag.classList.add('hidden');
     }
 
+    this.computeSides();
     this.btnAutoRotate.classList.toggle('hidden', this.gameMode !== 'pvp');
     this.btnHint.classList.toggle('hidden', this.gameMode === 'pvp');
 
     this.lobbyScreen.classList.add('hidden');
     this.historyDrawer.classList.add('hidden');
     this.resultModal.classList.remove('open');
+    this.skinModal.classList.remove('open');
     this.gameHud.classList.remove('hidden');
 
-    const rDyn = DYNASTIES[this.redDynasty];
-    const bDyn = DYNASTIES[this.blackDynasty];
-    this.chipRedLabel.textContent = `${rDyn.flag} ${rDyn.shortName}`;
-    this.chipBlackLabel.textContent = `${bDyn.flag} ${bDyn.shortName}`;
+    if (this.skinMode === 'classic') {
+      this.chipRedLabel.textContent = '🪙 Hồng Quân';
+      this.chipBlackLabel.textContent = '🪙 Hắc Quân';
+    } else {
+      const rDyn = DYNASTIES[this.redDynasty];
+      const bDyn = DYNASTIES[this.blackDynasty];
+      this.chipRedLabel.textContent = `${rDyn.flag} ${rDyn.shortName}`;
+      this.chipBlackLabel.textContent = `${bDyn.flag} ${bDyn.shortName}`;
+    }
 
     this.sceneCtrl.syncBoard(this.engine, this.redDynasty, this.blackDynasty, this.skinMode);
     this.sceneCtrl.setMenuMode(false);
@@ -758,6 +827,24 @@ class ChibiXiangqiApp {
     }
   }
 
+  private grantCoins(outcome: 'win' | 'lose', isBoss: boolean): number {
+    let gain = 0;
+    if (this.gameMode === 'ranked') {
+      gain =
+        outcome === 'win'
+          ? isBoss
+            ? XIANGQI_COIN_REWARDS.bossWin
+            : XIANGQI_COIN_REWARDS.win
+          : XIANGQI_COIN_REWARDS.other;
+    } else if (this.gameMode === 'ai') {
+      gain = outcome === 'win' ? Math.round(XIANGQI_COIN_REWARDS.win / 2) : Math.round(XIANGQI_COIN_REWARDS.other / 2);
+    } else {
+      gain = Math.round(XIANGQI_COIN_REWARDS.other / 2);
+    }
+    this.save.coins += gain;
+    return gain;
+  }
+
   private async handleMatchEnd(outcome: 'win' | 'lose'): Promise<void> {
     const trophyEl = document.getElementById('result-trophy')!;
     const titleEl = document.getElementById('result-title')!;
@@ -790,6 +877,8 @@ class ChibiXiangqiApp {
         this.save.rankScore += breakdown.total;
         this.save.bestRankScore = Math.max(this.save.bestRankScore, this.save.rankScore);
         this.save.rankLevel += 1;
+        const coins = this.grantCoins('win', stage.isBoss);
+        const newSkins = this.autoUnlockSkinsByLevel();
 
         const newTier = getTierForLevel(this.save.rankLevel);
         await this.sdk.writeSave(this.save);
@@ -799,17 +888,22 @@ class ChibiXiangqiApp {
         titleEl.textContent = stage.isBoss ? `HẠ BOSS ẢI ${stage.level}!` : `VƯỢT ẢI ${stage.level}!`;
         descEl.textContent = `Tổng điểm Kỳ Vương: ${this.save.rankScore.toLocaleString()} điểm`;
 
+        const banners: string[] = [];
         if (newTier.id !== oldTier.id) {
-          rankUpEl.textContent = `🎉 THĂNG HẠNG! ${oldTier.badge} ${oldTier.name} ➔ ${newTier.badge} ${newTier.name}`;
+          banners.push(`🎉 THĂNG HẠNG! ${oldTier.badge} ${oldTier.name} ➔ ${newTier.badge} ${newTier.name}`);
+        }
+        if (newSkins.length > 0) banners.push(`🎁 Mở khóa skin: ${newSkins.join(', ')}`);
+        if (banners.length > 0) {
+          rankUpEl.innerHTML = banners.join('<br>');
           rankUpEl.classList.remove('hidden');
         }
 
         this.renderScoreBreakdown(breakdownEl, breakdown, false);
         breakdownEl.classList.remove('hidden');
-        statsEl.textContent = `🔥 Chuỗi thắng: ${this.save.winStreak} • Tổng nước đi: ${this.engine.moveHistoryText.length}`;
+        statsEl.textContent = `🪙 +${coins} Xu • 🔥 Chuỗi thắng: ${this.save.winStreak} • ${this.engine.moveHistoryText.length} nước đi`;
 
         actionsEl.innerHTML = `
-          <button id="btn-ad-double" class="hud-btn ad-btn">📺 x2 Điểm Ải Này (+${breakdown.total.toLocaleString()} điểm)</button>
+          <button id="btn-ad-double" class="hud-btn ad-btn">📺 x2 Điểm & Xu Ải Này (+${breakdown.total.toLocaleString()} điểm)</button>
           <button id="btn-next-stage" class="hud-btn">⚔️ Sang Ải ${this.save.rankLevel}</button>
           <button id="btn-result-lobby" class="hud-btn secondary">🏠 Về Sảnh Chính</button>
         `;
@@ -818,19 +912,21 @@ class ChibiXiangqiApp {
           if (this.doubledCurrentScore || !this.lastRoundScore) return;
           const ok = await this.sdk.showRewardedAd(
             'double_rank_score',
-            `⚡ Nhân đôi +${this.lastRoundScore.total.toLocaleString()} điểm Kỳ Vương!`
+            `⚡ Nhân đôi +${this.lastRoundScore.total.toLocaleString()} điểm & ${coins} Xu!`
           );
           if (!ok) return;
           this.doubledCurrentScore = true;
           this.save.rankScore += this.lastRoundScore.total;
+          this.save.coins += coins;
           this.save.bestRankScore = Math.max(this.save.bestRankScore, this.save.rankScore);
           await this.sdk.writeSave(this.save);
           await this.sdk.sendScore(this.save.rankScore);
           descEl.textContent = `Tổng điểm Kỳ Vương: ${this.save.rankScore.toLocaleString()} điểm (ĐÃ x2!)`;
+          statsEl.textContent = `🪙 +${coins * 2} Xu (x2) • 🔥 Chuỗi thắng: ${this.save.winStreak}`;
           this.renderScoreBreakdown(breakdownEl, this.lastRoundScore, true);
           const b = document.getElementById('btn-ad-double') as HTMLButtonElement;
           b.disabled = true;
-          b.textContent = '✅ Đã Nhận x2 Điểm!';
+          b.textContent = '✅ Đã Nhận x2 Điểm & Xu!';
         });
 
         document.getElementById('btn-next-stage')!.addEventListener('click', async () => {
@@ -843,6 +939,7 @@ class ChibiXiangqiApp {
         this.save.winStreak = 0;
         const pen = stage.tier.losePenalty;
         if (pen > 0) this.save.rankScore = Math.max(0, this.save.rankScore - pen);
+        const coins = this.grantCoins('lose', false);
         await this.sdk.writeSave(this.save);
 
         trophyEl.textContent = '💀';
@@ -851,7 +948,7 @@ class ChibiXiangqiApp {
           pen > 0
             ? `Chủ Tướng thất thủ (-${pen} điểm). Xem quảng cáo để lùi 2 nước cứu ván ngay!`
             : `Chủ Tướng thất thủ (Rank ${stage.tier.name} được bảo hộ không trừ điểm).`;
-        statsEl.textContent = `Tổng nước đi: ${this.engine.moveHistoryText.length} • Điểm Rank: ${this.save.rankScore.toLocaleString()}`;
+        statsEl.textContent = `🪙 +${coins} Xu • ${this.engine.moveHistoryText.length} nước đi • Điểm Rank: ${this.save.rankScore.toLocaleString()}`;
 
         const streakBtn =
           this.streakBeforeDefeat > 0
@@ -899,8 +996,8 @@ class ChibiXiangqiApp {
       }
     } else {
       const redWon = outcome === 'win';
-      const rDyn = DYNASTIES[this.redDynasty];
-      const bDyn = DYNASTIES[this.blackDynasty];
+      const coins = this.grantCoins(outcome, false);
+      await this.sdk.writeSave(this.save);
       trophyEl.textContent = this.gameMode === 'ai' && !redWon ? '💀' : '🏆';
       titleEl.textContent =
         this.gameMode === 'ai'
@@ -908,8 +1005,8 @@ class ChibiXiangqiApp {
             ? 'CHIẾN THẮNG!'
             : 'THẤT BẠI!'
           : `${redWon ? 'PHE ĐỎ' : 'PHE ĐEN'} THẮNG!`;
-      descEl.textContent = `${redWon ? rDyn.flag + ' ' + rDyn.name : bDyn.flag + ' ' + bDyn.name} đã giành chiến thắng Tuyệt Sát!`;
-      statsEl.textContent = `Tổng số nước đi: ${this.engine.moveHistoryText.length}`;
+      descEl.textContent = 'Đã giành chiến thắng Tuyệt Sát!';
+      statsEl.textContent = `🪙 +${coins} Xu • Tổng số nước đi: ${this.engine.moveHistoryText.length}`;
 
       const revBtn =
         this.gameMode === 'ai' && !redWon
@@ -993,14 +1090,18 @@ class ChibiXiangqiApp {
       this.tooltip.style.display = 'none';
       return;
     }
-    const dyn = DYNASTIES[data.dynastyKey];
     const meta = XIANGQI_UNITS[data.type];
     const hanzi = data.color === 'r' ? meta.hanziRed : meta.hanziBlack;
     const side = data.color === 'r' ? 'Phe Đỏ' : 'Phe Đen';
 
     this.tooltip.querySelector('.tt-name')!.textContent = `${hanzi} • ${meta.name}`;
     this.tooltip.querySelector('.tt-role')!.textContent = meta.role;
-    this.tooltip.querySelector('.tt-dynasty')!.textContent = `${dyn.flag} ${dyn.name} (${side})`;
+    if (data.skinMode === 'classic') {
+      this.tooltip.querySelector('.tt-dynasty')!.textContent = `🪙 Quân Cờ Cổ Điển (${side})`;
+    } else {
+      const dyn = DYNASTIES[data.dynastyKey];
+      this.tooltip.querySelector('.tt-dynasty')!.textContent = `${dyn.flag} ${dyn.name} (${side})`;
+    }
 
     this.tooltip.style.display = 'block';
     const left = Math.min(window.innerWidth - 220, clientX + 16);

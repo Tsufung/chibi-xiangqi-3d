@@ -139,7 +139,7 @@ export class XiangqiSceneController {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0f1322);
-    this.scene.fog = new THREE.FogExp2(0x0f1322, 0.018);
+    this.scene.fog = new THREE.FogExp2(0x0f1322, 0.01);
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
@@ -160,7 +160,7 @@ export class XiangqiSceneController {
     this.controls.dampingFactor = 0.075;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.08;
     this.controls.minDistance = 5;
-    this.controls.maxDistance = 26;
+    this.controls.maxDistance = 50;
     this.controls.target.copy(CAMERA_PRESETS.red.target);
     this.controls.addEventListener('start', () => {
       this.camLerp = null;
@@ -234,13 +234,48 @@ export class XiangqiSceneController {
     dom.addEventListener('pointerleave', this.handlePointerLeave);
   }
 
+  private currentPreset: CameraPreset = 'red';
+
   private handleResize = (): void => {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (!this.isMenuOrbit) {
+      const fit = this.getFittedPreset(this.currentPreset);
+      this.camLerp = null;
+      this.camera.position.copy(fit.pos);
+      this.controls.target.copy(fit.target);
+      this.controls.update();
+    }
   };
+
+  /** Guarantees the full 9x10 Xiangqi board fits any screen (9:16 phone, 1:1, 16:9). */
+  private getFittedPreset(preset: CameraPreset): { pos: THREE.Vector3; target: THREE.Vector3 } {
+    const cfg = CAMERA_PRESETS[preset];
+    const target = cfg.target.clone();
+    const offset = cfg.pos.clone().sub(cfg.target);
+    const aspect = this.camera.aspect || 1;
+
+    if (aspect < 1 && preset !== 'top') {
+      const len = offset.length();
+      offset.z *= 0.4;
+      offset.setLength(len);
+    }
+
+    const halfW = (9.2 * XQ_CELL) / 2 + 0.5;
+    const halfD = (10.2 * XQ_CELL) / 2 + 0.5;
+    const vHalf = THREE.MathUtils.degToRad(this.camera.fov / 2);
+    const hHalf = Math.atan(Math.tan(vHalf) * aspect);
+    const needH = halfW / Math.tan(hHalf) + halfW * 0.38;
+    const needV = halfD / Math.tan(vHalf) + 0.8;
+    const need = Math.max(needH, needV) * 1.03;
+    const len = offset.length();
+    if (need > len) offset.multiplyScalar(need / len);
+
+    return { pos: target.clone().add(offset), target };
+  }
 
   private updatePointerNDC(e: PointerEvent): void {
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -497,7 +532,8 @@ export class XiangqiSceneController {
   }
 
   public setCameraView(preset: CameraPreset): void {
-    const cfg = CAMERA_PRESETS[preset];
+    this.currentPreset = preset;
+    const cfg = this.getFittedPreset(preset);
     this.camLerp = {
       startPos: this.camera.position.clone(),
       endPos: cfg.pos.clone(),
@@ -945,7 +981,12 @@ export class XiangqiSceneController {
 
       if (this.isMenuOrbit) {
         const ang = this.elapsedTotal * 0.2;
-        this.camera.position.set(Math.sin(ang) * 13.2, 8.6, Math.cos(ang) * 13.2);
+        const orbitScale = Math.max(1, this.getFittedPreset('red').pos.length() / 17.7);
+        this.camera.position.set(
+          Math.sin(ang) * 13.2 * orbitScale,
+          8.6 * orbitScale,
+          Math.cos(ang) * 13.2 * orbitScale
+        );
         this.controls.target.set(0, 0.25, 0);
       } else if (this.camLerp) {
         this.camLerp.elapsed += dt;

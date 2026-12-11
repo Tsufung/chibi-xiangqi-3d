@@ -1,11 +1,13 @@
 import { DynastyKey, PieceSkinMode } from '../data/dynasties';
+import type { XiangqiSkinId } from '../data/skins';
 
 export type XiangqiRewardPlacement =
   | 'extra_undo'
   | 'ai_hint'
   | 'revive_rewind'
   | 'double_rank_score'
-  | 'protect_streak';
+  | 'protect_streak'
+  | 'unlock_skin';
 
 export interface XiangqiSaveData {
   rankScore: number;
@@ -16,6 +18,10 @@ export interface XiangqiSaveData {
   totalWins: number;
   playerDynasty: DynastyKey;
   skinMode: PieceSkinMode;
+  coins: number;
+  activeSkin: XiangqiSkinId;
+  unlockedSkins: XiangqiSkinId[];
+  skinAdProgress: Partial<Record<DynastyKey, number>>;
 }
 
 export const DEFAULT_XIANGQI_SAVE: XiangqiSaveData = {
@@ -26,7 +32,11 @@ export const DEFAULT_XIANGQI_SAVE: XiangqiSaveData = {
   bestStreak: 0,
   totalWins: 0,
   playerDynasty: 'daiviet',
-  skinMode: 'chibi',
+  skinMode: 'classic',
+  coins: 0,
+  activeSkin: 'classic',
+  unlockedSkins: ['classic'],
+  skinAdProgress: {},
 };
 
 interface YTGameGlobal {
@@ -58,7 +68,7 @@ declare global {
   }
 }
 
-const LOCAL_SAVE_KEY = 'chibi_xiangqi_3d_ytp_v1';
+const LOCAL_SAVE_KEY = 'chibi_xiangqi_3d_ytp_v2';
 const INTERSTITIAL_GRACE_MS = 120_000;
 const INTERSTITIAL_COOLDOWN_MS = 75_000;
 
